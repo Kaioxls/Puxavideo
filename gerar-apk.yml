@@ -1,0 +1,483 @@
+name: Gerar APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Criar projeto e compilar
+        run: |
+          mkdir -p app/src/main/java/com/puxavideo app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+            id 'com.android.application' version '8.7.2' apply false
+            id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+          }
+          EOF
+          echo 'android.useAndroidX=true' > gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx2g' >> gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+          android {
+            namespace 'com.puxavideo'
+            compileSdk 35
+            defaultConfig {
+              applicationId 'com.puxavideo'
+              minSdk 29
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+              ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+            }
+            packagingOptions { jniLibs { useLegacyPackaging = true } }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
+          }
+          dependencies {
+            implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+            implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <application android:label="Puxavideo" android:icon="@mipmap/ic_launcher" android:extractNativeLibs="true"
+                android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <activity android:name=".ShareActivity" android:exported="true"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                  android:taskAffinity="" android:excludeFromRecents="true"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.SEND"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <data android:mimeType="text/plain"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/ic_bg"/>
+            <foreground android:drawable="@drawable/ic_fg"/>
+          </adaptive-icon>
+          EOF
+          cat > app/src/main/res/drawable/ic_bg.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <gradient android:angle="270" android:startColor="#6C3BF5" android:endColor="#4314C7"/>
+          </shape>
+          EOF
+          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M47,30h14v22h11L54,72L36,52h11z"/>
+            <path android:fillColor="#FFD23F" android:pathData="M34,75h40v7h-40z"/>
+          </vector>
+          EOF
+          cat > app/src/main/java/com/puxavideo/Common.kt <<'EOF'
+          package com.puxavideo
+
+          import android.content.Context
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.view.Gravity
+          import android.widget.TextView
+          import com.yausername.ffmpeg.FFmpeg
+          import com.yausername.youtubedl_android.YoutubeDL
+
+          const val PURPLE = "#5B25E6"
+
+          object Engine {
+            private var updated = false
+
+            @Synchronized
+            fun setup(context: Context) {
+              YoutubeDL.getInstance().init(context)
+              FFmpeg.getInstance().init(context)
+              if (!updated) {
+                try {
+                  YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+                  updated = true
+                } catch (e: Exception) {}
+              }
+            }
+          }
+
+          fun rounded(color: String, radius: Float) = GradientDrawable().apply {
+            setColor(Color.parseColor(color))
+            cornerRadius = radius
+          }
+
+          fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+          fun Context.pill(label: String, background: String, foreground: String, action: () -> Unit) = TextView(this).apply {
+            text = label
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(foreground))
+            this.background = rounded(background, dp(14).toFloat())
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setOnClickListener { action() }
+          }
+          EOF
+          cat > app/src/main/java/com/puxavideo/MainActivity.kt <<'EOF'
+          package com.puxavideo
+
+          import android.app.Activity
+          import android.content.ClipboardManager
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.widget.*
+
+          class MainActivity : Activity() {
+            override fun onCreate(state: Bundle?) {
+              super.onCreate(state)
+              fun label(value: String, size: Float, color: String) = TextView(this).apply {
+                text = value
+                textSize = size
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(color))
+              }
+              val icon = ImageView(this).apply {
+                setImageResource(R.drawable.ic_fg)
+                background = rounded("#5B25E6", dp(26).toFloat())
+                clipToOutline = true
+              }
+              val title = label("Puxavideo", 34f, PURPLE).apply { setTypeface(typeface, Typeface.BOLD) }
+              val subtitle = label("Baixe vídeos e músicas\nem poucos passos", 17f, "#57536B")
+
+              val link = EditText(this).apply {
+                hint = "Cole o link do vídeo aqui"
+                setSingleLine()
+                textSize = 15f
+                background = null
+                setTextColor(Color.parseColor("#222222"))
+                setHintTextColor(Color.parseColor("#77738A"))
+              }
+              val paste = label("Colar", 15f, PURPLE).apply {
+                setPadding(dp(12), dp(12), dp(4), dp(12))
+                setOnClickListener {
+                  val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                  if (clip != null && clip.itemCount > 0) link.setText(clip.getItemAt(0).coerceToText(this@MainActivity))
+                }
+              }
+              val field = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded("#FFFFFF", dp(16).toFloat()).apply { setStroke(dp(1), Color.parseColor("#D9D4EA")) }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                addView(link, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(paste)
+              }
+              val button = pill("Analisar link  →", PURPLE, "#FFFFFF") {
+                val url = Regex("https?://\\S+").find(link.text.toString())?.value
+                if (url != null) {
+                  startActivity(Intent(this, ShareActivity::class.java).putExtra(Intent.EXTRA_TEXT, url))
+                } else {
+                  Toast.makeText(this, "Link inválido", Toast.LENGTH_SHORT).show()
+                }
+              }
+              val tip = label("ⓘ  Dica: compartilhe um link\ndireto para o app", 15f, "#2B2350").apply {
+                background = rounded("#ECE7FD", dp(16).toFloat())
+                setPadding(dp(16), dp(18), dp(16), dp(18))
+              }
+
+              val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(24), dp(72), dp(24), dp(24))
+              }
+              fun add(view: android.view.View, width: Int, height: Int, space: Int) {
+                box.addView(view, LinearLayout.LayoutParams(width, height).apply { bottomMargin = dp(space) })
+              }
+              add(icon, dp(104), dp(104), 16)
+              add(title, -1, -2, 8)
+              add(subtitle, -1, -2, 28)
+              add(field, -1, -2, 16)
+              add(button, -1, -2, 28)
+              add(tip, -1, -2, 0)
+              setContentView(ScrollView(this).apply {
+                isFillViewport = true
+                setBackgroundColor(Color.parseColor("#FAF9FE"))
+                addView(box)
+              })
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/puxavideo/ShareActivity.kt <<'EOF'
+          package com.puxavideo
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.*
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLRequest
+          import java.net.URL
+          import kotlin.concurrent.thread
+
+          class ShareActivity : Activity() {
+            override fun onCreate(state: Bundle?) {
+              super.onCreate(state)
+              val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+              val url = Regex("https?://\\S+").find(shared)?.value
+              if (url == null) {
+                Toast.makeText(this, "Nenhum link encontrado", Toast.LENGTH_SHORT).show()
+                finish()
+                return
+              }
+              if (Build.VERSION.SDK_INT >= 33 &&
+                  checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+              }
+
+              fun label(value: String, size: Float, bold: Boolean) = TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(Color.parseColor("#1D1B2E"))
+                if (bold) setTypeface(typeface, Typeface.BOLD)
+              }
+              val sheet = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded("#FAF9FE", dp(24).toFloat())
+                setPadding(dp(20), dp(10), dp(20), dp(24))
+                isClickable = true
+              }
+              fun add(view: View, width: Int, height: Int, space: Int) {
+                sheet.addView(view, LinearLayout.LayoutParams(width, height).apply {
+                  bottomMargin = dp(space)
+                  gravity = Gravity.CENTER_HORIZONTAL
+                })
+              }
+              add(View(this).apply { background = rounded("#B4AFC8", dp(2).toFloat()) }, dp(44), dp(4), 14)
+              add(label("Conteúdo encontrado", 18f, true), -1, -2, 12)
+
+              val thumb = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = rounded("#DDD8EE", dp(10).toFloat())
+                clipToOutline = true
+              }
+              val title = label("Carregando título...", 15f, true).apply { maxLines = 2 }
+              val header = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(thumb, LinearLayout.LayoutParams(dp(96), dp(56)).apply { rightMargin = dp(14) })
+                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+              }
+              add(header, -1, -2, 14)
+
+              var selected = 1
+              val names = listOf("1080p · Melhor qualidade", "720p · Alta qualidade", "360p · Economia de espaço", "♫  MP3 · Somente áudio")
+              val rows = names.map { label(it, 15f, false).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) } }
+              fun select(choice: Int) {
+                selected = choice
+                rows.forEachIndexed { n, row ->
+                  val on = n + 1 == choice
+                  row.text = names[n] + if (on) "   ✓" else ""
+                  row.background = rounded("#FFFFFF", dp(14).toFloat()).apply {
+                    setStroke(dp(if (on) 2 else 1), Color.parseColor(if (on) PURPLE else "#DDD9EA"))
+                  }
+                }
+              }
+
+              lateinit var videoTab: TextView
+              lateinit var audioTab: TextView
+              fun tab(audio: Boolean) {
+                listOf(videoTab to !audio, audioTab to audio).forEach { (view, on) ->
+                  view.background = rounded(if (on) PURPLE else "#ECE7FD", dp(14).toFloat())
+                  view.setTextColor(Color.parseColor(if (on) "#FFFFFF" else "#2B2350"))
+                }
+                rows.take(3).forEach { it.visibility = if (audio) View.GONE else View.VISIBLE }
+                rows[3].visibility = if (audio) View.VISIBLE else View.GONE
+                select(if (audio) 4 else 1)
+              }
+              videoTab = pill("Vídeo", "#ECE7FD", "#2B2350") { tab(false) }
+              audioTab = pill("Áudio", "#ECE7FD", "#2B2350") { tab(true) }
+              val tabs = LinearLayout(this).apply {
+                background = rounded("#ECE7FD", dp(14).toFloat())
+                addView(videoTab, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(audioTab, LinearLayout.LayoutParams(0, -2, 1f))
+              }
+              add(tabs, -1, -2, 14)
+              rows.forEachIndexed { n, row ->
+                row.setOnClickListener { select(n + 1) }
+                add(row, -1, -2, 8)
+              }
+              add(pill("Baixar agora", PURPLE, "#FFFFFF") { start(url, selected) }, -1, -2, 0)
+              tab(false)
+
+              val root = FrameLayout(this).apply {
+                setBackgroundColor(Color.parseColor("#66000000"))
+                setOnClickListener { finish() }
+              }
+              val scroll = ScrollView(this).apply { addView(sheet) }
+              root.addView(scroll, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+              setContentView(root)
+
+              thread {
+                var name = url
+                var picture: Bitmap? = null
+                try {
+                  Engine.setup(applicationContext)
+                  val request = YoutubeDLRequest(url)
+                  request.addOption("--no-playlist")
+                  val info = YoutubeDL.getInstance().getInfo(request)
+                  name = info.title ?: url
+                  picture = info.thumbnail?.let { URL(it).openStream().use { s -> BitmapFactory.decodeStream(s) } }
+                } catch (e: Exception) {}
+                runOnUiThread {
+                  title.text = name
+                  picture?.let { thumb.setImageBitmap(it) }
+                }
+              }
+            }
+
+            private fun start(url: String, choice: Int) {
+              startForegroundService(Intent(this, DownloadService::class.java).putExtra("url", url).putExtra("choice", choice))
+              Toast.makeText(this, "Baixando... pode continuar no YouTube", Toast.LENGTH_SHORT).show()
+              finish()
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/puxavideo/DownloadService.kt <<'EOF'
+          package com.puxavideo
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.IBinder
+          import android.provider.MediaStore
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLRequest
+          import java.io.File
+          import java.util.concurrent.Executors
+
+          class DownloadService : Service() {
+            private val queue = Executors.newSingleThreadExecutor()
+            private val manager by lazy { getSystemService(NotificationManager::class.java) }
+
+            override fun onBind(intent: Intent?): IBinder? = null
+
+            override fun onCreate() {
+              super.onCreate()
+              manager.createNotificationChannel(NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW))
+            }
+
+            private fun note(text: String) = Notification.Builder(this, "dl")
+              .setSmallIcon(android.R.drawable.stat_sys_download)
+              .setContentTitle("Puxavideo")
+              .setContentText(text)
+
+            override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+              startForeground(1, note("Preparando...").build())
+              val url = intent?.getStringExtra("url")
+              if (url == null) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+              }
+              val choice = intent.getIntExtra("choice", 0)
+              queue.execute {
+                val message = download(url, choice, startId)
+                manager.notify(startId + 1, note(message).setStyle(Notification.BigTextStyle().bigText(message)).build())
+                stopSelf(startId)
+              }
+              return START_NOT_STICKY
+            }
+
+            private fun download(url: String, choice: Int, id: Int): String {
+              val dir = File(cacheDir, "job" + id).apply { deleteRecursively(); mkdirs() }
+              return try {
+                Engine.setup(applicationContext)
+                val request = YoutubeDLRequest(url)
+                request.addOption("--no-playlist")
+                request.addOption("-o", dir.absolutePath + "/%(title).80B.%(ext)s")
+                request.addOption("--write-thumbnail")
+                request.addOption("--convert-thumbnails", "jpg")
+                if (choice == 4) {
+                  request.addOption("-x")
+                  request.addOption("--audio-format", "mp3")
+                  request.addOption("--embed-thumbnail")
+                } else {
+                  val res = listOf("", ":1080", ":720", ":360")[choice]
+                  request.addOption("-S", "res" + res + ",vcodec:h264,acodec:m4a")
+                  request.addOption("--merge-output-format", "mp4")
+                }
+                var last = -1
+                YoutubeDL.getInstance().execute(request, "job" + id) { p, _, _ ->
+                  val percent = p.toInt().coerceIn(0, 100)
+                  if (percent != last) {
+                    last = percent
+                    manager.notify(1, note("Baixando " + percent + "%").setProgress(100, percent, false).build())
+                  }
+                }
+                dir.listFiles()?.forEach { save(it) }
+                "Pronto! Veja na galeria ou no app de música."
+              } catch (e: Exception) {
+                "Erro: " + e.message
+              } finally {
+                dir.deleteRecursively()
+              }
+            }
+
+            private fun save(file: File) {
+              val (collection: Uri, folder, mime) = when (file.extension.lowercase()) {
+                "mp3" -> Triple(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "Music", "audio/mpeg")
+                "mp4" -> Triple(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "Movies", "video/mp4")
+                "jpg" -> Triple(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Pictures", "image/jpeg")
+                else -> Triple(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "Download", "application/octet-stream")
+              }
+              val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, folder + "/Puxavideo")
+              }
+              val target = contentResolver.insert(collection, values) ?: throw Exception("Não foi possível salvar")
+              contentResolver.openOutputStream(target)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            }
+          }
+          EOF
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk Puxavideo.apk
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" Puxavideo.apk --title "Puxavideo ${{ github.run_number }}" --notes "APK gerado automaticamente"
